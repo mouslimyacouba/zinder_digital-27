@@ -19,11 +19,15 @@
       if (window.innerWidth <= 920) closeMenu();
     }));
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && links.classList.contains('is-open')) closeMenu();
+      if (event.key === 'Escape' && links.classList.contains('is-open')) {
+        closeMenu();
+        burger.focus();
+      }
     });
     window.addEventListener('resize', () => {
       if (window.innerWidth > 920) closeMenu();
     });
+    document.documentElement.classList.add('has-mobile-menu');
   }
 
   const waMessages = {
@@ -45,15 +49,164 @@
 
   window.ZDConversion = { getWhatsAppUrl };
 
-  const io = new IntersectionObserver((entries) => {
-    entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
-  }, { threshold: 0.15 });
-  document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const revealElements = [...document.querySelectorAll('.reveal')];
+  const showRevealElements = () => revealElements.forEach(el => el.classList.add('in'));
+
+  if (reduceMotion || typeof window.IntersectionObserver !== 'function') {
+    showRevealElements();
+  } else {
+    try {
+      const io = new window.IntersectionObserver((entries) => {
+        entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
+      }, { threshold: 0.15 });
+      revealElements.forEach(el => io.observe(el));
+      document.documentElement.classList.add('has-reveal-animations');
+    } catch (error) {
+      console.error('Reveal animation initialization failed; showing content without animation.', error);
+      showRevealElements();
+    }
+  }
+
+  document.querySelectorAll('.faq-list details').forEach((details, index) => {
+    const summary = details.querySelector('summary');
+    const answer = details.querySelector('p');
+    if (!summary || !answer) return;
+
+    if (!answer.id) answer.id = `faq-answer-${index + 1}`;
+    summary.setAttribute('aria-controls', answer.id);
+    const syncExpandedState = () => summary.setAttribute('aria-expanded', String(details.open));
+    syncExpandedState();
+    details.addEventListener('toggle', syncExpandedState);
+  });
+
+  {
+    const projectControls = document.getElementById('project-controls');
+    const projectSearch = document.getElementById('project-search');
+    const projectReset = document.getElementById('project-reset');
+    const projectResultCount = document.getElementById('project-result-count');
+    const projectFilterGroup = document.querySelector('.project-filters');
+    const projectFilterButtons = [...document.querySelectorAll('[data-project-filter]')];
+    const projectCards = [...document.querySelectorAll('.demo-card[data-project-category]')];
+    const projectEmptyState = document.getElementById('project-filter-empty');
+    const availableCategories = new Set(projectCards.map(card => card.dataset.projectCategory).filter(Boolean));
+    const buttonsByCategory = new Map();
+
+    projectFilterButtons.forEach(button => {
+      const category = button.dataset.projectFilter;
+      if (category === 'all' || availableCategories.has(category)) {
+        buttonsByCategory.set(category, button);
+      } else {
+        button.hidden = true;
+      }
+    });
+
+    if (projectControls && projectSearch && projectReset && projectResultCount &&
+        projectFilterGroup && buttonsByCategory.has('all') && projectCards.length && projectEmptyState) {
+      let activeCategory = 'all';
+      const normalizeProjectText = value => String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+
+      const readProjectStateFromUrl = () => {
+        const url = new URL(window.location.href);
+        const parameters = new URLSearchParams(url.search);
+        const rawQuery = parameters.get('q');
+        const query = (rawQuery || '').trim();
+        const requestedCategory = parameters.get('category');
+        const validCategory = requestedCategory === null || buttonsByCategory.has(requestedCategory);
+
+        return {
+          query,
+          category: validCategory ? requestedCategory || 'all' : 'all',
+          shouldNormalizeUrl: !validCategory ||
+            (rawQuery !== null && rawQuery !== query) ||
+            parameters.getAll('q').length > 1 ||
+            parameters.getAll('category').length > 1
+        };
+      };
+
+      const updateProjectUrl = method => {
+        if (!window.history || typeof window.history[method] !== 'function') return;
+
+        const url = new URL(window.location.href);
+        const parameters = new URLSearchParams(url.search);
+        const query = projectSearch.value.trim();
+        if (query) parameters.set('q', query);
+        else parameters.delete('q');
+        if (activeCategory === 'all') parameters.delete('category');
+        else parameters.set('category', activeCategory);
+        url.search = parameters.toString();
+
+        const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+        if (url.href === window.location.href) return;
+        window.history[method](null, '', nextUrl);
+      };
+
+      const applyProjectFilters = () => {
+        const searchTerms = normalizeProjectText(projectSearch.value).split(' ').filter(Boolean);
+        let visibleCount = 0;
+
+        projectCards.forEach(card => {
+          const categoryMatches = activeCategory === 'all' || card.dataset.projectCategory === activeCategory;
+          const searchableText = normalizeProjectText(`${card.dataset.projectCategory} ${card.textContent}`);
+          const searchMatches = searchTerms.every(term => searchableText.includes(term));
+          const matches = categoryMatches && searchMatches;
+          card.hidden = !matches;
+          if (matches) visibleCount += 1;
+        });
+
+        projectFilterButtons.forEach(button => {
+          if (buttonsByCategory.has(button.dataset.projectFilter)) {
+            button.setAttribute('aria-pressed', String(button.dataset.projectFilter === activeCategory));
+          }
+        });
+        projectResultCount.textContent = visibleCount === 0
+          ? 'Aucun projet trouvé'
+          : `${visibleCount} projet${visibleCount === 1 ? '' : 's'} affiché${visibleCount === 1 ? '' : 's'}`;
+        projectEmptyState.hidden = visibleCount !== 0;
+      };
+
+      const restoreProjectStateFromUrl = () => {
+        const state = readProjectStateFromUrl();
+        projectSearch.value = state.query;
+        activeCategory = state.category;
+        applyProjectFilters();
+        if (state.shouldNormalizeUrl) updateProjectUrl('replaceState');
+      };
+
+      projectSearch.addEventListener('input', () => {
+        applyProjectFilters();
+        updateProjectUrl('replaceState');
+      });
+      buttonsByCategory.forEach((button, category) => {
+        button.addEventListener('click', () => {
+          if (activeCategory === category) return;
+          activeCategory = category;
+          applyProjectFilters();
+          updateProjectUrl('pushState');
+        });
+      });
+      projectReset.addEventListener('click', () => {
+        projectSearch.value = '';
+        activeCategory = 'all';
+        applyProjectFilters();
+        updateProjectUrl('pushState');
+      });
+      window.addEventListener('popstate', restoreProjectStateFromUrl);
+
+      restoreProjectStateFromUrl();
+      projectFilterGroup.hidden = false;
+      projectControls.hidden = false;
+    }
+  }
 
   // ---- mots rotatifs du titre (WhatsApp / Facebook / Instagram) ----
   const rotateWords = document.querySelectorAll('.rotate-word');
-  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
-  if (rotateWords.length > 1 && (!reduceMotion || !reduceMotion.matches)) {
+  if (rotateWords.length > 1 && !reduceMotion) {
     let activeIndex = [...rotateWords].findIndex(w => w.classList.contains('is-active'));
     if (activeIndex === -1) activeIndex = 0;
 
@@ -94,7 +247,13 @@
 
     if (field.id === 'phone') {
       if (!value) error = 'Veuillez renseigner votre téléphone.';
-      else if (value.length < 6) error = 'Veuillez renseigner un numéro de téléphone valide.';
+      else {
+        const normalizedPhone = value.replace(/[\s().-]/g, '');
+        const phoneDigits = normalizedPhone.replace(/\D/g, '');
+        if (!/^\+?\d+$/.test(normalizedPhone) || phoneDigits.length < 7 || phoneDigits.length > 15) {
+          error = 'Veuillez renseigner un numéro de téléphone valide.';
+        }
+      }
     }
 
     if (field.id === 'email' && value) {
@@ -180,5 +339,18 @@
         submitBtn.textContent = 'Envoyer le message';
         msg.classList.add('show');
       }
+    });
+    form.noValidate = true;
+  }
+
+  const backToTop = document.getElementById('back-to-top');
+  if (backToTop) {
+    const updateBackToTopVisibility = () => {
+      backToTop.hidden = (window.scrollY || window.pageYOffset || 0) <= 400;
+    };
+    window.addEventListener('scroll', updateBackToTopVisibility, { passive: true });
+    updateBackToTopVisibility();
+    backToTop.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
     });
   }
