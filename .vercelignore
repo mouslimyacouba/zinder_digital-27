@@ -1,0 +1,7 @@
+.vscode/
+backup/
+tests/
+LOT09_SCREENSHOTS/
+LOT*_REPORT.md
+LOT*_AUDIT.md
+*.zip
